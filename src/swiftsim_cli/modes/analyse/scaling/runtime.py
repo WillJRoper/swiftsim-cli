@@ -12,7 +12,7 @@ from swiftsim_cli.modes.analyse.scaling.data import (
     format_slope,
     format_time,
     load_log_runtime,
-    require_rank_counts,
+    set_run_sizes,
 )
 from swiftsim_cli.modes.analyse.scaling.plots import scaling_plot
 from swiftsim_cli.utilities.io import create_output_path
@@ -57,9 +57,8 @@ def analyse_swift_runtime_scaling(
                     n: ms for n, ms in log.steps.items() if first <= n <= last
                 }
     check_step_counts(logs)
-    logs.sort(key=lambda log: (log.n_ranks, log.label))
-    ranks = [log.n_ranks for log in logs]
-    require_rank_counts(ranks)
+    unit = set_run_sizes(logs)
+    ranks = [log.size for log in logs]
     runtimes = [log.runtime for log in logs]
 
     summary = create_output_path(
@@ -74,15 +73,17 @@ def analyse_swift_runtime_scaling(
         ),
         "Runtime scaling (summed step wall-clock time)",
         "Runtime (ms)",
+        xlabel=f"Number of {unit}s",
         total="Total runtime",
         show=show_plot,
     )
     slope = fit_slope(ranks, runtimes)
     table = create_ascii_table(
-        ["Ranks", "Runtime", "Speedup", "Steps", "Log"],
+        ["Ranks", "Threads", "Runtime", "Speedup", "Steps", "Log"],
         [
             [
                 log.n_ranks,
+                log.n_threads or "-",
                 format_time(log.runtime),
                 f"{runtimes[0] / log.runtime:.2f}x",
                 log.n_steps,
@@ -95,8 +96,8 @@ def analyse_swift_runtime_scaling(
     lines = [
         "Runtime scaling analysis:",
         f"- Runtime goes from {format_time(runtimes[0])} at "
-        f"{plural(ranks[0], 'rank')} to {format_time(runtimes[-1])} at "
-        f"{plural(ranks[-1], 'rank')}.",
+        f"{plural(ranks[0], unit)} to {format_time(runtimes[-1])} at "
+        f"{plural(ranks[-1], unit)}.",
         f"- Overall strong-scaling slope: {format_slope(slope)} (-1 is "
         "perfect; the plot's dashed line is perfect 1/N scaling from the "
         "smallest run).",

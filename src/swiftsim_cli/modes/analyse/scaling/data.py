@@ -50,6 +50,8 @@ class LogTimers:
         exclusive: Exclusive time (ms) per timer, per rank with timers.
         calls: Calls per timer, per rank with timers.
         unmatched: Share of the log's timer lines matching no timer (%).
+        n_threads: Threads per rank (0 if the log does not say).
+        size: The run's size on the scaling axis (see set_run_sizes).
     """
 
     path: str
@@ -60,6 +62,8 @@ class LogTimers:
     exclusive: dict[int, dict[str, float]] = field(default_factory=dict)
     calls: dict[int, dict[str, int]] = field(default_factory=dict)
     unmatched: float = 0.0
+    n_threads: int = 0
+    size: int = 0
 
     def _ranks(self, source: RankSource) -> list[int]:
         return [0] if source == "root" else sorted(self.exclusive)
@@ -107,6 +111,8 @@ class LogRuntime:
     label: str
     n_ranks: int
     steps: dict[int, float]
+    n_threads: int = 0
+    size: int = 0
 
     @property
     def n_steps(self) -> int:
@@ -169,6 +175,7 @@ def load_log_timers(
         path=path,
         label=Path(path).name,
         n_ranks=scan.n_ranks,
+        n_threads=scan.n_threads,
         n_steps=len(steps),
         step_time=sum(s.wallclock_ms or 0.0 for s in steps),
         unmatched=unmatched_percent(scan),
@@ -209,6 +216,7 @@ def load_log_runtime(
         path=path,
         label=Path(path).name,
         n_ranks=scan.n_ranks,
+        n_threads=scan.n_threads,
         steps={s.number: s.wallclock_ms or 0.0 for s in steps},
     )
 
@@ -252,18 +260,44 @@ def check_step_counts(logs: list[LogTimers] | list[LogRuntime]) -> None:
         )
 
 
-def require_rank_counts(rank_counts: list[int]) -> None:
-    """Raise unless the logs cover at least two MPI rank counts."""
-    if len(set(rank_counts)) < 2:
+def set_run_sizes(logs: list[LogTimers] | list[LogRuntime]) -> str:
+    """Set each log's size on the scaling axis and sort the logs by it.
+
+    The axis is the MPI rank count, the thread count (non-MPI or fixed-rank
+    thread scaling) or, if both vary, the core count (ranks x threads).
+    Logs that do not give their thread count scale by ranks.
+
+    Returns:
+        The axis unit: "rank", "thread" or "core".
+
+    Raises:
+        ValueError: Unless the logs cover at least two sizes.
+    """
+    ranks = {log.n_ranks for log in logs}
+    threads = {log.n_threads for log in logs}
+    if 0 in threads or len(threads) == 1:
+        unit = "rank"
+    else:
+        unit = "thread" if len(ranks) == 1 else "core"
+    for log in logs:
+        log.size = {
+            "rank": log.n_ranks,
+            "thread": log.n_threads,
+            "core": log.n_ranks * log.n_threads,
+        }[unit]
+    logs.sort(key=lambda log: (log.size, log.label))
+    if len({log.size for log in logs}) < 2:
         raise ValueError(
-            "scaling needs logs of at least two different MPI rank counts "
-            f"(got {sorted(rank_counts)}); is each log from a different "
-            "run size?"
+            "scaling needs logs of at least two run sizes (MPI ranks or "
+            f"threads; got {sorted(ranks)} rank(s) and "
+            f"{sorted(threads - {0}) or 'unknown'} thread(s)); is each log "
+            "from a different run size?"
         )
+    return unit
 
 
 def fit_slope(rank_counts: list[int], values: list[float]) -> float | None:
-    """Slope of log(time) against log(ranks) (-1 is perfect scaling)."""
+    """Slope of log(time) against log(run size) (-1 is perfect scaling)."""
     points = [(n, v) for n, v in zip(rank_counts, values) if n > 0 and v > 0]
     if len({n for n, _ in points}) < 2:
         return None

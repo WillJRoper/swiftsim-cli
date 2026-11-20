@@ -11,14 +11,15 @@ import pytest
 from swiftsim_cli.modes.analyse import scaling
 from swiftsim_cli.modes.analyse.scaling import data, plots, timers
 from swiftsim_cli.modes.analyse.scaling.data import (
+    LogRuntime,
     LogTimers,
     describe_slope,
     fit_slope,
     format_time,
     load_log_runtime,
     load_log_timers,
-    require_rank_counts,
     resolve_log_files,
+    set_run_sizes,
 )
 
 ROW = (
@@ -145,11 +146,29 @@ class TestHelpers:
         ]
         assert format_time(1500) == "1.50s" and format_time(15) == "15.0ms"
 
-    def test_rank_counts(self):
-        """Fewer than two distinct rank counts is an error."""
-        require_rank_counts([2, 4])
-        with pytest.raises(ValueError, match="two different MPI rank"):
-            require_rank_counts([16, 16])
+    @pytest.mark.parametrize(
+        "runs, unit, sizes",
+        [
+            ([(4, 32), (2, 32)], "rank", [2, 4]),
+            ([(1, 64), (1, 16)], "thread", [16, 64]),  # thread scaling
+            ([(2, 16), (1, 64)], "core", [32, 64]),
+            ([(4, 0), (2, 32)], "rank", [2, 4]),  # thread count unknown
+        ],
+    )
+    def test_run_sizes(self, runs, unit, sizes):
+        """The axis is whatever differs: ranks, threads or both (cores)."""
+        logs = [
+            LogRuntime(str(n), str(n), r, {1: 1.0}, n_threads=t)
+            for n, (r, t) in enumerate(runs)
+        ]
+        assert set_run_sizes(logs) == unit
+        assert [log.size for log in logs] == sizes
+
+    def test_one_run_size_is_an_error(self):
+        """Logs of a single run size cannot show scaling."""
+        logs = [LogRuntime(n, n, 16, {1: 1.0}, n_threads=8) for n in "ab"]
+        with pytest.raises(ValueError, match="at least two run sizes"):
+            set_run_sizes(logs)
 
     def test_resolve_log_files(self, tmp_path):
         """Explicit files are kept, patterns expanded, misses errors."""
@@ -246,6 +265,20 @@ class TestRuntime:
         with pytest.raises(ValueError, match="share no steps"):
             scaling.analyse_swift_runtime_scaling([logs[0], str(late)])
 
+    def test_thread_scaling(self, tmp_path, capsys):
+        """Non-MPI logs with different thread counts scale by threads."""
+        logs = []
+        for threads, ms in ((16, 800.0), (64, 200.0)):
+            log = _write_log(tmp_path / f"t{threads}.log", 1, [ms] * 2)
+            log.write_text(
+                f"[00000.1] main: from t=0 until t=1 with 1 ranks, {threads} "
+                "threads / rank and 1 task queues / rank\n" + log.read_text()
+            )
+            logs.append(str(log))
+        scaling.analyse_swift_runtime_scaling(logs, output_path=tmp_path)
+        text = capsys.readouterr().out
+        assert "4.00x" in text and "at 64 threads" in text
+
     def test_end_to_end(self, tmp_path, capsys):
         """Summary, plot and the rank-count check."""
         logs = _logs(tmp_path)
@@ -258,7 +291,7 @@ class TestRuntime:
         assert "slope: -1.00" in text and "Only steps 1-2" in text
         out_dir = out / "scaling_runtime_analysis"
         assert (out_dir / "runtime_scaling.png").is_file()
-        with pytest.raises(ValueError, match="two different MPI rank"):
+        with pytest.raises(ValueError, match="two run sizes"):
             scaling.analyse_swift_runtime_scaling(
                 [logs[0], logs[0]], output_path=out
             )
@@ -373,7 +406,7 @@ class TestTimers:
                 logs,
                 rank_source="x",  # type: ignore[arg-type]
             )
-        with pytest.raises(ValueError, match="two different MPI rank"):
+        with pytest.raises(ValueError, match="two run sizes"):
             scaling.analyse_swift_scaling([logs[0], logs[0]])
         with pytest.raises(ValueError, match="No timers satisfied"):
             scaling.analyse_swift_scaling(

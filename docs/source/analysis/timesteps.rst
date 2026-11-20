@@ -20,7 +20,9 @@ the runs at the x value all of them reach (the lowest redshift, for
 or not monotonic.
 
 Steps repeated after a restart replace the earlier rows ("N rows superseded
-by a restart"), malformed rows are counted and skipped (a last line cut off by a killed
+by a restart"); the earlier rows' wall-clock and dead time were still spent,
+so they are added at the step the run restarted from and the cumulative
+runtime and core-hours are what the run really cost. Malformed rows are counted and skipped (a last line cut off by a killed
 run is named as such), and gaps in the step
 sequence are warned about and break the plotted lines. The
 ``Dead time [ms]`` column is optional (older SWIFT versions). The plot is

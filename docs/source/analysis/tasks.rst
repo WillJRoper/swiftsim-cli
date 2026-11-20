@@ -18,7 +18,10 @@ at a snapshot). The per-type plot gives the largest types the first
 colours and lists them first. A log with
 only some ranks' counts (typically rank 0 of an MPI run) gives a warning,
 and the axis labels say "(rank 0 only)". Unknown ``--tasks`` names are
-errors.
+errors. Logs of zoom builds that also print "zoom task counts" and
+"background task counts" get Zoom and Background columns in the summary:
+each type's total over the steps for tasks whose first cell is a zoom or a
+background cell (buffer cells and tasks without a cell are in neither).
 
 Task plots
 ----------

@@ -51,6 +51,9 @@ class TaskCounts:
         n_ranks: MPI ranks of the run.
         ranks_seen: Ranks whose blocks appear in the log.
         system_total: Whether totals came from SWIFT's System total.
+        regions: A zoom build's per-type counts summed over the steps, for
+            tasks whose first cell is a "zoom" or "background" cell
+            (empty if the log has none).
     """
 
     steps: list[int]
@@ -61,6 +64,7 @@ class TaskCounts:
     n_ranks: int = 1
     ranks_seen: list[int] = field(default_factory=list)
     system_total: bool = False
+    regions: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @property
     def partial(self) -> bool:
@@ -165,6 +169,7 @@ def task_count_series(
     per_step_counts: list[dict[str, int]] = []
     ranks_seen: set[int] = set()
     used_system = False
+    regions: dict[str, dict[str, int]] = {}
 
     for step in scan.steps:
         if step.sim_time is None or not step.task_counts:
@@ -193,6 +198,10 @@ def task_count_series(
         for snap in snaps:
             for name, count in snap.counts.items():
                 counts[name] = counts.get(name, 0) + count
+            for region, region_counts in snap.regions.items():
+                total = regions.setdefault(region, {})
+                for name, count in region_counts.items():
+                    total[name] = total.get(name, 0) + count
         per_step_counts.append(counts)
 
         system = next((s.system_total for s in snaps if s.system_total), None)
@@ -223,6 +232,7 @@ def task_count_series(
         n_ranks=scan.n_ranks,
         ranks_seen=sorted(ranks_seen),
         system_total=used_system,
+        regions=regions,
     )
 
 
@@ -457,17 +467,30 @@ def _print_summary(
         if task_filter
         else "ALL (incl. skipped)"
     )
+    # Zoom builds: each type's total split by its first cell's region
+    regions = [r for r in ("zoom", "background") if r in counts.regions]
+    width = 78 + 16 * len(regions)
+
+    def split(name: str | None) -> str:
+        cells = []
+        for region in regions:
+            values = counts.regions[region]
+            n = sum(values.values()) if name is None else values.get(name, 0)
+            cells.append(f" {n:<15,.0f}")
+        return "".join(cells)
+
     print(f"\n  Task count summary: {log_file}")
-    print("  " + "=" * 78)
+    print("  " + "=" * width)
     print(
         f"  {'Task Type':<28} {'Total':<15} {'Avg/Step':<15} {'Max/Step':<15}"
+        + "".join(f" {r.capitalize():<15}" for r in regions)
     )
-    print("  " + "-" * 78)
+    print("  " + "-" * width)
     print(
         f"  {first[:28]:<28} {totals.sum():<15,.0f} {totals.mean():<15,.2f} "
-        f"{totals.max():<15,.0f}"
+        f"{totals.max():<15,.0f}" + (split(None) if not task_filter else "")
     )
-    print("  " + "-" * 78)
+    print("  " + "-" * width)
     rows = sorted(
         (item for item in counts.task_series.items() if item[1].any()),
         key=lambda item: -float(item[1].sum()),
@@ -478,10 +501,16 @@ def _print_summary(
         print(
             f"  {name:<28} {values.sum():<15,.0f} {values.mean():<15,.2f} "
             f"{values.max():<15,.0f}"
+            + split("skipped" if name == "skipped (any type)" else name)
         )
-    print("  " + "=" * 78)
+    print("  " + "=" * width)
     print(
         "  Per-type rows count tasks that run; skipped tasks are counted "
         "once under 'skipped'."
         + (f" {plural(idle, 'task type')} never ran." if idle else "")
     )
+    if regions:
+        print(
+            "  Zoom/Background: tasks whose first cell is a zoom/background "
+            "cell (buffer cells and cell-less tasks are in neither)."
+        )

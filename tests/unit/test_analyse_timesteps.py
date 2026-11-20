@@ -517,7 +517,10 @@ def test_constant_x_column_refuses_comparison(tmp_path: Path, capsys):
 
 
 def test_restart_keeps_latest_occurrence_of_each_step(tmp_path: Path, capsys):
-    """Rows repeated after a restart replace the earlier ones."""
+    """Rows repeated after a restart replace the earlier ones.
+
+    The replaced rows' time was still spent: it is added at the restart.
+    """
     path = tmp_path / "restarted.txt"
     path.write_text(
         _HEADER
@@ -534,7 +537,8 @@ def test_restart_keeps_latest_occurrence_of_each_step(tmp_path: Path, capsys):
         ax1.plot.call_args_list[0].args[0], [0, 1, 2, 3, 4]
     )
     hours = np.asarray(ax1.plot.call_args_list[0].args[1]) * 3600
-    np.testing.assert_allclose(hours, [1, 2, 4, 6, 8])
+    # 2 s of superseded steps 2-3 land on the re-run step 2
+    np.testing.assert_allclose(hours, [1, 2, 6, 8, 10])
 
 
 def test_malformed_rows_are_counted(tmp_path: Path, capsys):

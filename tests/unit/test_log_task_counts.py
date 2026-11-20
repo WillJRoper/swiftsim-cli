@@ -238,6 +238,29 @@ class TestAnalyseSwiftTaskCounts:
         assert counts.steps == [1] and counts.totals == [10]
         assert counts.task_series["self"].tolist() == [4]
 
+    def test_zoom_background_split(self, tmp_path, capsys):
+        """A zoom build's zoom/background lines are summed and shown."""
+        p = "[0000] [00001.0] engine_print_task_counts"
+        region = (
+            f"{p}: zoom task counts are [ self=3 pair=1 skipped=1 ]\n"
+            f"{p}: background task counts are [ self=1 pair=4 skipped=0 ]\n"
+        )
+        block = _block(0, "Total = 10 (per cell = 1.0)", "self=4 pair=5")
+        log = tmp_path / "log.txt"
+        log.write_text(
+            block + region + ROW.format(n=1) + block + region + ROW.format(n=2)
+        )
+        counts = task_count_series(str(log))
+        assert counts.regions == {
+            "zoom": {"self": 6, "pair": 2, "skipped": 2},
+            "background": {"self": 2, "pair": 8, "skipped": 0},
+        }
+        analyse_swift_task_counts([str(log)], output_path=tmp_path)
+        out = capsys.readouterr().out
+        assert "Zoom" in out and "Background" in out
+        pair = next(line for line in out.splitlines() if " pair " in line)
+        assert pair.split()[-2:] == ["2", "8"]
+
     def test_incomplete_step_skipped(self, tmp_path):
         """Blocks after the last row have no simulation time."""
         log = tmp_path / "log.txt"

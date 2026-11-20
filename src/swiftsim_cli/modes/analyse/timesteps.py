@@ -79,7 +79,7 @@ def add_timestep_arguments(
         description="Plot the cumulative runtime and dead time of one or "
         "more runs from their timesteps files (or SWIFT logs, which "
         "contain the same step table). Steps repeated after a restart "
-        "replace the earlier rows.",
+        "replace the earlier rows, whose time is added at the restart.",
     )
     timestep_parser.set_defaults(func=run_timestep)
 
@@ -185,7 +185,9 @@ def _read_step_rows(file: str | Path) -> list[StepRow]:
 
     A restarted run appends to its timesteps file, so steps rewind. A row
     whose step is not above the previous one supersedes every earlier row
-    from that step on, leaving the latest occurrence of each step.
+    from that step on, leaving the latest occurrence of each step. The
+    superseded rows' wall-clock and dead time were still spent, so they are
+    added to the row the run restarted at (the cost of the restart).
 
     Args:
         file: The timesteps file or SWIFT log.
@@ -196,6 +198,7 @@ def _read_step_rows(file: str | Path) -> list[StepRow]:
     reader = StepTableReader()
     rows: list[StepRow] = []
     superseded = malformed = 0
+    lost_ms = 0.0
     cut_off = False
     with open(file, "r") as f:
         for line in f:
@@ -207,8 +210,12 @@ def _read_step_rows(file: str | Path) -> list[StepRow]:
                     cut_off = not line.endswith("\n")
                 continue
             while rows and rows[-1]["Step"] >= row["Step"]:
-                rows.pop()
+                old = rows.pop()
                 superseded += 1
+                for name in (WALLCLOCK_COLUMN, DEAD_TIME_COLUMN):
+                    if name in old and name in row:
+                        row[name] += old[name]
+                lost_ms += old.get(WALLCLOCK_COLUMN, 0.0)
             rows.append(row)
     if cut_off:
         malformed -= 1
@@ -224,7 +231,9 @@ def _read_step_rows(file: str | Path) -> list[StepRow]:
     if superseded:
         warn(
             f"{file}: {plural(superseded, 'row')} superseded by a restart "
-            "(repeated steps); using the latest occurrence of each step."
+            "(repeated steps); using the latest occurrence of each step, "
+            f"with the {lost_ms / _MS_PER_HOUR:.3g} h of wall-clock the "
+            "superseded rows took added at the restart."
         )
     return rows
 

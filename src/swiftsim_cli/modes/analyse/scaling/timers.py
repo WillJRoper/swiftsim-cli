@@ -19,7 +19,7 @@ from swiftsim_cli.modes.analyse.scaling.data import (
     format_time,
     load_log_runtime,
     load_log_timers,
-    require_rank_counts,
+    set_run_sizes,
 )
 from swiftsim_cli.modes.analyse.scaling.plots import scaling_plot
 from swiftsim_cli.utilities.io import create_output_path, slugify
@@ -49,13 +49,15 @@ def select_timers(
     )
 
 
-def _column_labels(logs: list[LogTimers]) -> list[str]:
-    counts = [log.n_ranks for log in logs]
+def _column_labels(logs: list[LogTimers], unit: str) -> list[str]:
+    counts = [log.size for log in logs]
     seen: dict[int, int] = {}
     labels = []
     for n in counts:
         seen[n] = seen.get(n, 0) + 1
-        labels.append(f"{n}r" + (f"#{seen[n]}" if counts.count(n) > 1 else ""))
+        labels.append(
+            f"{n}{unit[0]}" + (f"#{seen[n]}" if counts.count(n) > 1 else "")
+        )
     return labels
 
 
@@ -64,6 +66,7 @@ def logs_table(logs: list[LogTimers]) -> str:
     rows = [
         [
             log.n_ranks,
+            log.n_threads or "-",
             f"{len(log.exclusive)}",
             log.n_steps,
             format_time(log.step_time),
@@ -78,6 +81,7 @@ def logs_table(logs: list[LogTimers]) -> str:
     return create_ascii_table(
         [
             "Ranks",
+            "Threads",
             "Ranks w/ timers",
             "Steps",
             "Step time",
@@ -96,9 +100,10 @@ def scaling_table(
     threshold: float,
     statistic: Statistic,
     source: RankSource,
+    unit: str = "rank",
 ) -> str:
     """Values, slope and qualitative scaling per timer (plus the total)."""
-    ranks = [log.n_ranks for log in logs]
+    ranks = [log.size for log in logs]
     rows = []
     if statistic == "sum":
         totals = [log.total(statistic, source) for log in logs]
@@ -130,7 +135,13 @@ def scaling_table(
             ]
         )
     return create_ascii_table(
-        ["Timer", "Max % of step", "Slope", "Scaling", *_column_labels(logs)],
+        [
+            "Timer",
+            "Max % of step",
+            "Slope",
+            "Scaling",
+            *_column_labels(logs, unit),
+        ],
         rows,
         f"TIMER SCALING ({_VIEW[statistic, source]}; timers above "
         f"{threshold:g}% of the step time in at least one log)",
@@ -143,9 +154,10 @@ def scaling_notes(
     threshold: float,
     statistic: Statistic,
     source: RankSource,
+    unit: str = "rank",
 ) -> str:
     """A short text summary of one view."""
-    ranks = [log.n_ranks for log in logs]
+    ranks = [log.size for log in logs]
     series = [log.series(statistic, source) for log in logs]
     slopes = [
         (key, slope)
@@ -163,8 +175,8 @@ def scaling_notes(
         totals = [log.total(statistic, source) for log in logs]
         lines.append(
             f"- Total timed time goes from {format_time(totals[0])} at "
-            f"{plural(ranks[0], 'rank')} to {format_time(totals[-1])} at "
-            f"{plural(ranks[-1], 'rank')} (slope "
+            f"{plural(ranks[0], unit)} to {format_time(totals[-1])} at "
+            f"{plural(ranks[-1], unit)} (slope "
             f"{format_slope(fit_slope(ranks, totals))}; -1 is perfect "
             "strong scaling)."
         )
@@ -264,8 +276,7 @@ def analyse_swift_scaling(
                 path, step_range, swift_src, match_revision, regenerate_db
             )
         )
-    logs.sort(key=lambda log: (log.n_ranks, log.label))
-    require_rank_counts([log.n_ranks for log in logs])
+    unit = set_run_sizes(logs)
     check_step_counts(logs)
     if rank_source == "all":
         partial = [
@@ -297,7 +308,7 @@ def analyse_swift_scaling(
         "timer_rank_scaling_*.png",
         "rank_imbalance_summary.txt",
     )
-    ranks = [log.n_ranks for log in logs]
+    ranks = [log.size for log in logs]
     sections = [logs_table(logs)]
     created = []
     for statistic in ("sum", "mean"):
@@ -319,17 +330,28 @@ def analyse_swift_scaling(
             if statistic == "mean"
             else "Exclusive time over the run (ms)",
             total=total,
+            xlabel=f"Number of {unit}s",
             show=show_plot,
         )
         if plot is not None:
             created.append(plot)
         sections.append(
             scaling_table(
-                logs, timers, min_percent_threshold, statistic, rank_source
+                logs,
+                timers,
+                min_percent_threshold,
+                statistic,
+                rank_source,
+                unit,
             )
             + "\n\n"
             + scaling_notes(
-                logs, timers, min_percent_threshold, statistic, rank_source
+                logs,
+                timers,
+                min_percent_threshold,
+                statistic,
+                rank_source,
+                unit,
             )
         )
     text = "\n\n".join(sections)
@@ -356,6 +378,7 @@ def analyse_swift_scaling(
                 out(f"timer_scaling_rank_{rank:04d}.png"),
                 f"Timer scaling, rank {rank}",
                 "Exclusive time over the run (ms)",
+                xlabel=f"Number of {unit}s",
                 show=show_plot,
             )
             if plot is not None:
@@ -378,6 +401,7 @@ def analyse_swift_scaling(
                     ),
                     f"{key} by rank",
                     "Exclusive time over the run (ms)",
+                    xlabel=f"Number of {unit}s",
                     show=show_plot,
                 )
                 if plot is not None:

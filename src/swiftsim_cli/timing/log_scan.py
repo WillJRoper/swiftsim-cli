@@ -69,6 +69,7 @@ _TASK_CATEGORY = re.compile(r"^\*\*\*\s+([^:]+):\s+([\d.]+)\s+ms")
 _REVISION = re.compile(r"Revision:\s*([^,\s]+)")
 _REVISION_SHA = re.compile(r"(?:^|-g)([0-9a-f]{7,40})(-dirty)?$")
 _MPI_RANKS = re.compile(r"MPI is up and running with\s+(\d+)\s+node\(s\)")
+_THREADS = re.compile(r"with \d+ ranks, (\d+) threads / rank")
 
 _TASK_HEADER = re.compile(
     r"^System total:\s*(\d+)\s*,\s*no\. cells:\s*(\d+)\s*$"
@@ -77,6 +78,8 @@ _TASK_TOTAL = re.compile(
     r"^Total\s*=\s*(\d+)\s*\((maximum )?per cell\s*=\s*([0-9.eE+\-]+)\s*\)"
 )
 _TASK_COUNTS = re.compile(r"^task counts are\s*\[(.*)\]\s*$")
+# Zoom builds split the counts by the type of the task's first cell
+_TASK_REGION = re.compile(r"^(zoom|background) task counts are\s*\[(.*)\]\s*$")
 
 
 @dataclass(slots=True)
@@ -106,7 +109,11 @@ class Record:
 
 @dataclass
 class TaskCountSnapshot:
-    """One ``engine_print_task_counts`` block printed by one rank."""
+    """One ``engine_print_task_counts`` block printed by one rank.
+
+    ``regions`` holds a zoom build's "zoom"/"background" counts (tasks
+    whose first cell is a zoom/background cell), when printed.
+    """
 
     rank: int
     line_index: int
@@ -116,6 +123,7 @@ class TaskCountSnapshot:
     per_cell_avg: float | None = None
     per_cell_max: float | None = None
     counts: dict[str, int] = field(default_factory=dict)
+    regions: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 @dataclass
@@ -156,6 +164,7 @@ class LogScan:
         revision: Commit hash from the "Revision:" line.
         revision_dirty: Whether the revision was marked dirty.
         n_ranks: MPI rank count (1 for non-MPI runs).
+        n_threads: Threads per rank (0 if the log does not say).
         restart: Whether the run restarted (first row has 0 wall-clock).
         matched: Timer lines matched to a known timer.
         unmatched: Unmatched timer lines by "function: label".
@@ -173,6 +182,7 @@ class LogScan:
     revision: str | None = None
     revision_dirty: bool = False
     n_ranks: int = 1
+    n_threads: int = 0
     restart: bool = False
     matched: int = 0
     unmatched: Counter[str] = field(default_factory=Counter)
@@ -265,11 +275,25 @@ def _add_task_count_line(
             if rank in open_blocks
             else TaskCountSnapshot(rank, line)
         )
-        for token in m[1].split():
-            name, _, value = token.partition("=")
-            if name and value.rstrip(",").isdigit():
-                block.counts[name] = int(value.rstrip(","))
+        block.counts = _parse_counts(m[1])
         step.task_counts.append(block)
+    elif m := _TASK_REGION.match(body):
+        # Printed straight after the rank's "task counts are" line
+        last = next(
+            (b for b in reversed(step.task_counts) if b.rank == rank), None
+        )
+        if last is not None:
+            last.regions[m[1]] = _parse_counts(m[2])
+
+
+def _parse_counts(text: str) -> dict[str, int]:
+    """``name=count`` tokens of a task-count list."""
+    counts = {}
+    for token in text.split():
+        name, _, value = token.partition("=")
+        if name and value.rstrip(",").isdigit():
+            counts[name] = int(value.rstrip(","))
+    return counts
 
 
 def _match_timer(
@@ -437,6 +461,8 @@ def scan_log(path: str | Path, db: TimerDB | None = None) -> LogScan:
                     )
                 elif func == "main" and (mm := _MPI_RANKS.search(body)):
                     scan.n_ranks = int(mm[1])
+                elif func == "main" and (mm := _THREADS.search(body)):
+                    scan.n_threads = int(mm[1])
 
     if current.records or current.task_counts or current.task_categories:
         scan.steps.append(current)

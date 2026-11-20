@@ -26,6 +26,7 @@ def scaling_plot(
     ylabel: str,
     total: str | None = None,
     show: bool = False,
+    xlabel: str = "Number of MPI ranks",
 ) -> Path | None:
     """Plot time against rank count, with speedups below.
 
@@ -39,6 +40,7 @@ def scaling_plot(
         total: Label of the line drawn as the black total, with a dashed
             perfect (1/N) scaling reference anchored at its first point.
         show: Whether to show the figure.
+        xlabel: Label of the run-size axis.
 
     Returns:
         The saved path, or None if nothing could be plotted.
@@ -132,7 +134,7 @@ def scaling_plot(
     speedup_ax.xaxis.set_minor_locator(NullLocator())
     speedup_ax.set_xticklabels([str(n) for n in ticks])
     plt.setp(ax.get_xticklabels(), visible=False)
-    speedup_ax.set_xlabel("Number of MPI ranks")
+    speedup_ax.set_xlabel(xlabel)
     speedup_ax.set_ylabel("Speedup (dashed: ideal from the smallest run)")
     speedup_ax.axhline(1.0, color="0.5", linewidth=1.0, alpha=0.6)
     if should_use_log_scale(plotted):
