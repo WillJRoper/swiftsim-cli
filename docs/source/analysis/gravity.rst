@@ -6,6 +6,8 @@ Gravity accuracy (``analyse gravity-checks``, ``analyse gravity-error-maps``)
    swift-cli analyse gravity-checks gravity_checks_exact_step0000.dat --all-orders
    swift-cli analyse gravity-error-maps gravity_checks_exact_step0000.dat \
        --resolution 50 --vmin 1e-6 --vmax 1e-2 --box-size 100
+   swift-cli analyse gravity-error-maps gravity_checks_exact_periodic_step0000.dat \
+       -P run/params.yml          # box size from the run's ICs
 
 Both need SWIFT configured with ``--enable-gravity-force-checks=N``. Give
 either file of a pair (``gravity_checks_exact_*`` or
@@ -29,4 +31,10 @@ particle, for samples of up to 5000) in three projections, plus a map of
 the particles above ``--thresh`` with an error histogram. The colour scale
 runs from the 1st to the 99th percentile of the errors unless
 ``--vmin``/``--vmax`` are given; distances are measured from the median
-particle position, wrapped periodically with ``--box-size L``.
+particle position. With a periodic box size (``--box-size L``, or ``-P``
+with the run's parameter file, which reads it from the initial conditions'
+header converted as SWIFT does: IC length units to internal ones,
+``cleanup_h_factors`` and ``replicate``) every particle is moved to its
+periodic image nearest the region's circular-mean centre first, so a
+region straddling the box edge stays in one piece in the maps and its
+centre is not placed between the two halves.

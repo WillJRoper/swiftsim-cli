@@ -10,7 +10,9 @@ import pytest
 from swiftsim_cli.modes.analyse.gravity_error_maps import (
     _create_continuous_error_map,
     _distance_from_centre,
+    _unwrap,
     analyse_gravity_error_maps,
+    box_size_from_params,
 )
 
 from .test_gravity_checks import write_force_file
@@ -26,6 +28,34 @@ def test_distance_uses_median_centre_and_periodic_wrap():
 
     wrapped = _distance_from_centre(pos, box_size=10.0)
     np.testing.assert_allclose(wrapped, [0.1, 0.1, 0.3, 2.1])
+
+
+def test_region_straddling_the_box_edge_is_unwrapped():
+    """A region across x = 0 stays together, centred on the edge."""
+    pos = np.array([[9.8, 5, 5], [9.9, 5, 5], [0.1, 5, 5], [0.3, 5, 5]])
+    unwrapped = _unwrap(pos, 10.0)
+    np.testing.assert_allclose(unwrapped[:, 0] % 10, pos[:, 0])
+    assert np.ptp(unwrapped[:, 0]) == pytest.approx(0.5)
+    # Median centre 0.0 (not 4.95, between the two halves)
+    np.testing.assert_allclose(
+        _distance_from_centre(unwrapped, 10.0), [0.2, 0.1, 0.1, 0.3]
+    )
+
+
+def test_box_size_from_params(tmp_path):
+    """The ICs' box, converted like SWIFT: units, h-factors, replicate."""
+    from .test_modes_new import KPC_UNITS, write_ics
+
+    write_ics(tmp_path / "ics.hdf5", box=np.array([7.0]), units=KPC_UNITS)
+    params = tmp_path / "params.yml"
+    params.write_text(
+        "InternalUnitSystem:\n  UnitLength_in_cgs: 3.085678e24\n"
+        "Cosmology:\n  h: 0.7\n"
+        "InitialConditions:\n  file_name: ics.hdf5\n"
+        "  cleanup_h_factors: 1\n  replicate: 2\n"
+    )
+    # 7 kpc = 0.007 Mpc, / h, x 2
+    assert box_size_from_params(params) == pytest.approx(0.02)
 
 
 def _map_figure(tmp_path, n, **kwargs):

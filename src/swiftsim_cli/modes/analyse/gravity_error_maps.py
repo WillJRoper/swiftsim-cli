@@ -15,6 +15,7 @@ import numpy as np
 from swiftsim_cli.modes.common_args import (
     add_labels_argument,
     add_output_arguments,
+    add_params_argument,
     existing_file,
     positive_float,
     positive_int,
@@ -115,8 +116,14 @@ def add_gravity_error_maps_arguments(
         type=positive_float,
         metavar="L",
         help="Periodic box size, in the units of the check files. When "
-        "given, distances from the centre wrap around the box.",
+        "given, positions and distances wrap around the box (default: "
+        "from -P).",
         default=None,
+    )
+    add_params_argument(
+        error_map_parser,
+        help="The run's parameter file: the box size is read from its "
+        "initial conditions (units, h-factors and replication applied).",
     )
 
     error_map_parser.add_argument(
@@ -133,6 +140,10 @@ def run_gravity_error_maps(args: argparse.Namespace) -> None:
     Args:
         args: Parsed command line arguments containing analysis parameters.
     """
+    box_size = args.box_size
+    if box_size is None and args.params is not None:
+        box_size = box_size_from_params(args.params)
+        print(f"Box size from {args.params}: {box_size:.6g}")
     analyse_gravity_error_maps(
         files=args.files,
         labels=resolve_labels(args.files, args.labels),
@@ -143,7 +154,7 @@ def run_gravity_error_maps(args: argparse.Namespace) -> None:
         error_thresh=args.thresh,
         vmin=args.vmin,
         vmax=args.vmax,
-        box_size=args.box_size,
+        box_size=box_size,
         all_orders=args.all_orders,
     )
 
@@ -225,6 +236,8 @@ def analyse_gravity_error_maps(
                 "exact acceleration."
             )
         positions = pair.pos[defined]
+        if box_size is not None:
+            positions = _unwrap(positions, box_size)
         norm_error = norm_error[defined]
         processed += 1
 
@@ -291,6 +304,56 @@ def _colour_range(
         else:
             low, high = low / 10, low * 10
     return float(low), float(high)
+
+
+def box_size_from_params(params_file: Path) -> float:
+    """The periodic box size of a run, in internal units.
+
+    Read from the header of the parameter file's initial conditions
+    (a relative path is taken from the parameter file's directory, where
+    SWIFT usually runs), converted like SWIFT does: IC length units to
+    internal ones, ``cleanup_h_factors`` and ``replicate``.
+
+    Raises:
+        ValueError: If the parameters name no readable IC file.
+    """
+    from swiftsim_cli.modes.utils import read_ic_header
+    from swiftsim_cli.params import load_parameters
+
+    params = load_parameters(params_file)
+    ics = params.get("InitialConditions") or {}
+    if "file_name" not in ics:
+        raise ValueError(f"{params_file} has no InitialConditions:file_name")
+    path = Path(ics["file_name"])
+    if not path.is_absolute():
+        path = params_file.parent / path
+    header = read_ic_header(path)
+    box = float(header.box_size[0])
+    ic_length = header.units.get("Unit length in cgs (U_L)")
+    internal = (params.get("InternalUnitSystem") or {}).get(
+        "UnitLength_in_cgs"
+    )
+    if ic_length is not None and internal is not None:
+        box *= float(ic_length) / float(internal)
+    if ics.get("cleanup_h_factors"):
+        box /= float(params["Cosmology"]["h"])
+    return box * int(ics.get("replicate", 1))
+
+
+def _unwrap(pos: np.ndarray, box_size: float) -> np.ndarray:
+    """Positions made continuous around the particles' periodic centre.
+
+    A region straddling the box edge would otherwise be split between
+    both sides of the maps and its median centre would fall in between.
+    The centre is the circular mean of each coordinate; every particle
+    is moved to its nearest periodic image of it.
+    """
+    angle = 2 * np.pi * pos / box_size
+    centre = np.arctan2(np.sin(angle).mean(0), np.cos(angle).mean(0))
+    centre *= box_size / (2 * np.pi)
+    offset = pos - centre
+    offset -= box_size * np.round(offset / box_size)
+    return centre + offset
 
 
 def _distance_from_centre(
