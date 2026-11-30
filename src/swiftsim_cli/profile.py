@@ -155,12 +155,14 @@ class ProfileStore:
         worktree_root: Directory new profile worktrees are created in.
         current: Name of the current profile.
         profiles: All profiles keyed by name.
+        presets: Configure presets saved with ``config --save-preset``.
     """
 
     repo: Path
     worktree_root: Path
     current: str | None = None
     profiles: dict[str, SWIFTCLIProfile] = field(default_factory=dict)
+    presets: dict[str, list[str]] = field(default_factory=dict)
 
     def get(self, name: str) -> SWIFTCLIProfile:
         """Get a profile by name.
@@ -185,6 +187,7 @@ class ProfileStore:
             "worktree_root": str(self.worktree_root),
             "current": self.current,
             "profiles": {n: p.to_dict() for n, p in self.profiles.items()},
+            "presets": self.presets,
         }
 
 
@@ -240,6 +243,10 @@ def _load_store_cached(path: Path) -> ProfileStore:
             profiles={
                 str(name): SWIFTCLIProfile.from_dict(str(name), entry or {})
                 for name, entry in (data.get("profiles") or {}).items()
+            },
+            presets={
+                str(name): [str(flag) for flag in flags]
+                for name, flags in (data.get("presets") or {}).items()
             },
         )
     except (KeyError, TypeError, ValueError, AttributeError) as e:

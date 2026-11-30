@@ -85,14 +85,23 @@ Building
    swift-cli config --debug-build                     # preset flags
    swift-cli config --eagle --with-cooling=COLIBRE    # preset + any --<option>
    swift-cli config --with-hydro=sphenix CC=icx       # options and VAR=value
+   swift-cli config --save-preset colibre --performance --with-subgrid=COLIBRE
+   swift-cli config --preset colibre --enable-debug   # a saved preset + options
    swift-cli config                                   # reconfigure with stored flags
    swift-cli make -j 16                               # --clean runs make clean first
    swift-cli update -j 16                             # pull, reconfigure if needed, build
    swift-cli update --no-build                        # only pull
 
 ``config`` sets the current profile's configure flags and reconfigures. The
-presets are ``--debug-build``, ``--gravity``, ``--eagle`` and ``--eaglexl``
-(the last two are mutually exclusive). Any other ``--<option>[=value]`` is
+built-in presets are ``--debug-build``, ``--performance`` (``--enable-ipo
+--with-tbbmalloc --with-parmetis``, useful for any production run),
+``--eagle`` and ``--eaglexl`` (the last two are mutually exclusive).
+``--save-preset NAME`` saves the command's flags (presets and options,
+checked against ``./configure --help``) as your own preset instead of
+configuring; ``--preset NAME`` (repeatable) adds a saved preset's flags,
+or a built-in one's by name. Saved presets live in the profile file
+(``presets:``), shared by all profiles; saving a name again replaces it,
+and you can remove one there. Any other ``--<option>[=value]`` is
 checked against ``./configure --help`` in the profile's worktree, with
 suggestions for typos, and passed on, as are ``VAR=value`` assignments;
 anything else is rejected (``--with-hydro sphenix`` suggests

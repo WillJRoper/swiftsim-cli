@@ -1,13 +1,20 @@
 """Config mode for configuring the active SWIFT profile."""
 
 import argparse
+import shlex
 
-from swiftsim_cli.profile import get_profile
+from swiftsim_cli.profile import (
+    ProfileError,
+    get_profile,
+    load_store,
+    save_store,
+)
 from swiftsim_cli.swiftsim_dir import (
     _run_command_in_swift_dir,
     configure_profile,
     ensure_configure_script,
     get_swiftsim_dir,
+    validate_configure_flags,
 )
 from swiftsim_cli.utilities.messages import warn
 
@@ -21,8 +28,8 @@ PRESETS: dict[str, tuple[str, list[str]]] = {
             "--disable-optimization",
         ],
     ),
-    "--gravity": (
-        "gravity-only",
+    "--performance": (
+        "performance (IPO, tbbmalloc, ParMETIS; for any run)",
         ["--enable-ipo", "--with-tbbmalloc", "--with-parmetis"],
     ),
     "--eagle": (
@@ -75,6 +82,21 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             help=f"Configure using the preset {what} options "
             f"({' '.join(opts)}).",
         )
+    parser.add_argument(
+        "--preset",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="Add the flags of a preset saved with --save-preset "
+        "(repeatable; the built-in presets work by name too, e.g. eagle).",
+    )
+    parser.add_argument(
+        "--save-preset",
+        default=None,
+        metavar="NAME",
+        help="Save this command's flags (presets and options) as preset "
+        "NAME, for any profile, instead of configuring.",
+    )
 
 
 def merge_flags(opts: list[str]) -> list[str]:
@@ -119,8 +141,57 @@ def run(args: argparse.Namespace) -> None:
         if getattr(args, flag[2:].replace("-", "_"))
         for opt in preset
     ]
+    for name in args.preset or []:
+        opts.extend(preset_flags(name))
     opts.extend(args.options)
+    if args.save_preset:
+        save_preset(args.save_preset, merge_flags(opts))
+        return
     config_swiftsim(opts=merge_flags(opts) or None)
+
+
+def preset_flags(name: str) -> list[str]:
+    """The flags of a saved preset, or of a built-in one by name.
+
+    Raises:
+        ProfileError: If there is no such preset.
+    """
+    saved = load_store().presets
+    if name in saved:
+        return saved[name]
+    if f"--{name}" in PRESETS:
+        return PRESETS[f"--{name}"][1]
+    raise ProfileError(
+        f"unknown preset '{name}'; saved presets: "
+        + (", ".join(sorted(saved)) or "none")
+        + "; built-in: "
+        + ", ".join(flag[2:] for flag in PRESETS)
+    )
+
+
+def save_preset(name: str, flags: list[str]) -> None:
+    """Save configure flags as a named preset (checked, not configured).
+
+    Raises:
+        ProfileError: If there are no flags, the name is a built-in
+            preset, or a flag is unknown to the profile's configure.
+    """
+    if not flags:
+        raise ProfileError(f"give the flags to save as preset '{name}'")
+    if f"--{name}" in PRESETS:
+        raise ProfileError(f"'{name}' is a built-in preset; pick another name")
+    profile = get_profile()
+    worktree = get_swiftsim_dir(profile.worktree)
+    ensure_configure_script(worktree)
+    validate_configure_flags(flags, worktree, profile.name)
+    store = load_store()
+    replaced = name in store.presets
+    store.presets[name] = flags
+    save_store(store)
+    print(
+        f"{'Replaced' if replaced else 'Saved'} preset '{name}': "
+        f"{shlex.join(flags)} (use: swift-cli config --preset {name})"
+    )
 
 
 def config_swiftsim(opts: list[str] | None = None) -> None:

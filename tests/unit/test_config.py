@@ -20,7 +20,7 @@ class TestConfigMode:
         args = parser.parse_args([])
         assert args.list_options is False
         assert args.debug_build is False
-        assert args.gravity is False
+        assert args.performance is False
         assert args.eagle is False
         assert args.eaglexl is False
 
@@ -32,9 +32,9 @@ class TestConfigMode:
         args = parser.parse_args(["--debug-build"])
         assert args.debug_build is True
 
-        # Test --gravity flag
-        args = parser.parse_args(["--gravity"])
-        assert args.gravity is True
+        # Test --performance flag
+        args = parser.parse_args(["--performance"])
+        assert args.performance is True
 
         # Test --eagle flag
         args = parser.parse_args(["--eagle"])
@@ -71,10 +71,12 @@ class TestConfigMode:
         args = Mock()
         args.list_options = False
         args.debug_build = True
-        args.gravity = False
+        args.performance = False
         args.eagle = False
         args.eaglexl = False
         args.options = []
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)
@@ -88,21 +90,23 @@ class TestConfigMode:
         assert "--disable-optimization" in opts
 
     @patch("swiftsim_cli.modes.config.config_swiftsim")
-    def test_run_with_gravity(self, mock_config, tmp_path):
-        """Test the run function with --gravity flag."""
+    def test_run_with_performance(self, mock_config, tmp_path):
+        """Test the run function with --performance flag."""
         # Create mock args
         args = Mock()
         args.list_options = False
         args.debug_build = False
-        args.gravity = True
+        args.performance = True
         args.eagle = False
         args.eaglexl = False
         args.options = []
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)
 
-        # Verify config_swiftsim was called with gravity options
+        # Verify config_swiftsim was called with performance options
         mock_config.assert_called_once()
         call_args = mock_config.call_args
         opts = call_args[1]["opts"]
@@ -117,10 +121,12 @@ class TestConfigMode:
         args = Mock()
         args.list_options = False
         args.debug_build = False
-        args.gravity = False
+        args.performance = False
         args.eagle = True
         args.eaglexl = False
         args.options = []
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)
@@ -140,10 +146,12 @@ class TestConfigMode:
         args = Mock()
         args.list_options = False
         args.debug_build = False
-        args.gravity = False
+        args.performance = False
         args.eagle = False
         args.eaglexl = True
         args.options = []
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)
@@ -163,10 +171,12 @@ class TestConfigMode:
         args = Mock()
         args.list_options = False
         args.debug_build = True
-        args.gravity = True
+        args.performance = True
         args.eagle = False
         args.eaglexl = False
         args.options = []
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)
@@ -179,7 +189,7 @@ class TestConfigMode:
         assert "--enable-debug" in opts
         assert "--enable-debugging-checks" in opts
         assert "--disable-optimization" in opts
-        # Should have gravity options
+        # Should have performance options
         assert "--enable-ipo" in opts
         assert "--with-tbbmalloc" in opts
         assert "--with-parmetis" in opts
@@ -191,12 +201,14 @@ class TestConfigMode:
         args = Mock()
         args.list_options = False
         args.debug_build = False
-        args.gravity = True
+        args.performance = True
         args.eagle = (
             True  # EAGLE also has --enable-ipo, --with-tbbmalloc, etc.
         )
         args.eaglexl = False
         args.options = []
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)
@@ -218,10 +230,12 @@ class TestConfigMode:
         args = Mock()
         args.list_options = False
         args.debug_build = False
-        args.gravity = False
+        args.performance = False
         args.eagle = False
         args.eaglexl = False
         args.options = ["--custom-opt1", "--custom-opt2"]
+        args.preset = None
+        args.save_preset = None
 
         # Call run
         run(args)

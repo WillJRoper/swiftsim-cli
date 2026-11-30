@@ -415,3 +415,38 @@ class TestNewProfileSettings:
         monkeypatch.setenv("VISUAL", "false")
         with pytest.raises(ProfileError, match="exited with code 1"):
             pm.edit_profile("a")
+
+
+class TestSavedPresets:
+    """config --save-preset / --preset (user-defined presets)."""
+
+    def test_save_and_use(self, gitsetup, capsys):
+        """A saved preset is checked, stored for all profiles and reused."""
+        gitsetup.store()
+        pm.new_profile("dev")
+        wt = gitsetup.root / "dev"
+        argv = ["config", "--save-preset", "colibre", "--performance"]
+        assert _main([*argv, "--with-subgrid=EAGLE"]) == 0
+        assert "Saved preset 'colibre'" in capsys.readouterr().out
+        assert not (wt / "configure.log").exists()  # saving only
+        assert load_store().presets["colibre"] == [
+            "--enable-ipo",
+            "--with-tbbmalloc",
+            "--with-parmetis",
+            "--with-subgrid=EAGLE",
+        ]
+
+        assert _main(["config", "--preset", "colibre", "--enable-debug"]) == 0
+        assert _configure_runs(wt) == [
+            "--enable-ipo --with-tbbmalloc --with-parmetis "
+            "--with-subgrid=EAGLE --enable-debug"
+        ]
+
+        # Unknown flags are not saved; unknown and built-in names refused
+        assert _main(["config", "--save-preset", "x", "--with-bogus"]) == 1
+        assert _main(["config", "--save-preset", "eagle", "--enable-ipo"]) == 1
+        assert _main(["config", "--preset", "nope"]) == 1
+        err = capsys.readouterr().err
+        assert "saved presets: colibre; built-in: debug-build" in err
+        assert "'eagle' is a built-in preset" in err
+        assert set(load_store().presets) == {"colibre"}
