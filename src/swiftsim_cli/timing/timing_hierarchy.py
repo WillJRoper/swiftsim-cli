@@ -377,19 +377,31 @@ def _tree_rows(
     h: Hierarchy,
     path: Path,
     parent_time: float,
-    depth: int,
+    prefix: str | None,
     top_n: int,
     stats_of: dict[Path, PathStats],
     children_of: dict[Path, list[Path]],
     rows: list[list[object]],
 ) -> None:
-    """Depth-first rows of a call tree."""
+    """Depth-first rows of a call tree, drawn with branch lines.
+
+    ``prefix`` is the line art inherited from the ancestors; None for the
+    top level, whose rows are flush left with no connector.
+    """
     kids = children_of.get(path, [])
-    for child in kids[:top_n]:
+    shown = kids[:top_n]
+    more = len(kids) > top_n
+    for i, child in enumerate(shown):
         s = stats_of[child]
+        last = i == len(shown) - 1 and not more
+        if prefix is None:
+            branch, sub = "", ""
+        else:
+            branch = prefix + ("└─ " if last else "├─ ")
+            sub = prefix + ("   " if last else "│  ")
         rows.append(
             [
-                "  " * depth + child[-1],
+                branch + child[-1],
                 _fmt(s.inclusive),
                 _fmt(s.exclusive),
                 _pct(100 * s.inclusive / parent_time if parent_time else 0),
@@ -403,17 +415,18 @@ def _tree_rows(
             h,
             child,
             s.inclusive,
-            depth + 1,
+            sub,
             top_n,
             stats_of,
             children_of,
             rows,
         )
-    if len(kids) > top_n:
+    if more:
         rest = sum(stats_of[p].inclusive for p in kids[top_n:])
         rows.append(
             [
-                "  " * depth + f"({len(kids) - top_n} more)",
+                ("" if prefix is None else prefix + "└─ ")
+                + f"({len(kids) - top_n} more)",
                 _fmt(rest),
                 "",
                 _pct(100 * rest / parent_time if parent_time else 0),
@@ -440,7 +453,7 @@ _TREE_HEADERS = [
 def tree_table(h: Hierarchy, top_n: int, title: str) -> str:
     """The aggregated call tree (``top_n`` children per node)."""
     rows: list[list[object]] = []
-    _tree_rows(h, (), h.total, 0, top_n, h.paths, h._children, rows)
+    _tree_rows(h, (), h.total, None, top_n, h.paths, h._children, rows)
     return create_ascii_table(_TREE_HEADERS, rows, title)
 
 
@@ -505,7 +518,9 @@ def function_table(h: Hierarchy, name: str, top_n: int) -> str:
     for kids in children.values():
         kids.sort(key=lambda p: -subtree[p].inclusive)
     rows: list[list[object]] = []
-    _tree_rows(h, (name,), root.inclusive, 0, top_n, subtree, children, rows)
+    _tree_rows(
+        h, (name,), root.inclusive, None, top_n, subtree, children, rows
+    )
     if rows:
         lines.append(
             create_ascii_table(

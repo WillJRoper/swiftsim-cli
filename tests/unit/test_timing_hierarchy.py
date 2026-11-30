@@ -308,3 +308,29 @@ class TestBetweenSteps:
         )
         db = TimerDB(build_timer_db(tmp_path))
         assert db.in_step("f") and not db.outside_step_root("f")
+
+
+def test_tree_rows_draw_branch_lines() -> None:
+    """Nested rows carry branch lines; top-level rows are flush left."""
+    from swiftsim_cli.timing.timing_hierarchy import PathStats, _tree_rows
+
+    class _H:
+        def percent(self, t: float) -> float:
+            return t
+
+    paths = [("a",), ("a", "b"), ("a", "b", "d"), ("a", "c"), ("a", "e")]
+    stats = {p: PathStats() for p in paths}
+    children = {
+        (): [("a",)],
+        ("a",): [("a", "b"), ("a", "c"), ("a", "e")],
+        ("a", "b"): [("a", "b", "d")],
+    }
+    rows: list[list[object]] = []
+    _tree_rows(_H(), (), 1.0, None, 2, stats, children, rows)  # type: ignore[arg-type]
+    assert [r[0] for r in rows] == [
+        "a",
+        "├─ b",
+        "│  └─ d",
+        "├─ c",
+        "└─ (1 more)",
+    ]
