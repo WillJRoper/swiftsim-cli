@@ -55,9 +55,16 @@ Reading the numbers
 + **Revision matching**: if the log's revision is not in the profile's
   repository (e.g. a fork's commit), pass ``--swift-src`` with a clone
   that has it; otherwise the working tree is used and timers missing from
-  it are placed by looser rules, so the breakdown can double count (a
-  negative untimed share). The match rate shows how many timer lines were
-  recognised.
+  it are placed by looser rules. A step whose timers then add up to more
+  than 105% of its wall-clock time has timers counted twice (the source
+  lacks the call that nests one in another), so it is nested again by
+  timing alone: a timer that ended clearly after a function's timer
+  started ran inside it, and, failing that, a timer the source places
+  nowhere goes into the next function timer it fits in. A note says how
+  many steps this was done for; the warning remains if a step still
+  exceeds 105%. Steps shorter than the 0.1 s resolution of the log's
+  elapsed times can still be misplaced. The match rate shows how many
+  timer lines were recognised.
 
 Outputs
 -------

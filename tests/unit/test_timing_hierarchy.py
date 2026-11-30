@@ -201,6 +201,11 @@ class TestEdgeCases:
     def test_ranks_are_separate(self, synthetic_db, logs_dir):
         """Each rank is aggregated alone; imbalance compares them."""
         scan = scan_log(logs_dir / "mpi_v2_two_rank.txt", synthetic_db)
+        # Rank 1's timers are rank 0's x 1.25 here: give the steps room,
+        # or rank 1 looks double counted and is nested again by timing.
+        for step in scan.steps:
+            if step.wallclock_ms:
+                step.wallclock_ms *= 1.25
         h0 = hierarchy_for(scan.steps, 0, synthetic_db)
         h1 = hierarchy_for(scan.steps, 1, synthetic_db)
         assert h0.total == h1.total  # step rows come from rank 0

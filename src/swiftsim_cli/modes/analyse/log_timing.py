@@ -49,7 +49,7 @@ from swiftsim_cli.timing.timing_hierarchy import (
 )
 from swiftsim_cli.timing.timing_plots import make_plots
 from swiftsim_cli.utilities.io import create_output_path
-from swiftsim_cli.utilities.messages import plural, reading, warn
+from swiftsim_cli.utilities.messages import note, plural, reading, warn
 from swiftsim_cli.utilities.tables import create_ascii_table
 
 # Subdirectory of --out that the outputs are written to
@@ -412,6 +412,14 @@ def analyse_swift_log_timings(
 
     summary = _run_summary(scan, steps)
     summary.append(_coverage_line(trees[primary]))
+    renested = [t for t in trees[primary] if t.rules != "source"]
+    if renested:
+        note(
+            f"in {plural(len(renested), 'step')} the timers placed with the "
+            "SWIFT source added up to more than the step took (the source "
+            "is probably not the revision that wrote the log); timers the "
+            "source could not place were nested by their timing instead."
+        )
     high = [t for t in trees[primary] if (t.coverage or 0.0) > COVERAGE_HIGH]
     if high:
         worst = max(high, key=lambda t: t.coverage or 0.0)

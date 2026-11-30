@@ -20,6 +20,22 @@ Whatever is left unclaimed at the end of the step is a top-level timer
 of the step. A function called from several places (e.g. engine_unskip
 from engine_rebuild and engine_prepare) is attributed to the caller that
 actually contained each call.
+
+Condition 1 is only as good as the source: read at another revision than
+the one that wrote the log, its call graph can lack a call, and the
+callee's timer then stays at the top level next to the timer that
+contained it (counted twice). ``build_tree`` therefore has two looser
+rule sets for steps whose timers add up to more than the step took (see
+``timing_hierarchy.build_step_trees``), in which a *function* timer R
+also claims, whatever the source says:
+
+* "timing": C when it ended clearly after R started (by more than the
+  resolution of the elapsed times). Timers of one rank are properly
+  nested in time, so this is certain;
+* "fit": a C passing conditions 2 and 3 that the source places nowhere
+  (it cannot be top level in a step and no later record can contain
+  it). This can also take a short timer that ended just before R
+  started.
 """
 
 from __future__ import annotations
@@ -79,20 +95,42 @@ def can_contain(outer: Record, inner: Record, db: TimerDB) -> bool:
     return inner.function in db.op_reach(outer.timer)
 
 
-def build_tree(records: list[Record], db: TimerDB) -> list[Node]:
+RULES = ("source", "timing", "fit")
+
+
+def build_tree(
+    records: list[Record], db: TimerDB, rules: str = "source"
+) -> list[Node]:
     """Nest one rank's records of one step.
 
     Args:
         records: The records in log order.
         db: Timer database providing the static rules.
+        rules: "source", or the looser "timing" or "fit" (see the module
+            docstring).
 
     Returns:
         The top-level nodes, in log order.
     """
+    # Records the source can place: "fit" leaves them to that place.
+    placed: set[int] = set()
+    if rules == "fit":
+        for i, inner in enumerate(records):
+            if db.step_root(inner.function) or any(
+                can_contain(outer, inner, db)
+                and inner.elapsed
+                >= outer.elapsed - outer.ms / 1000.0 - ELAPSED_TOLERANCE_S
+                for outer in records[i + 1 :]
+            ):
+                placed.add(id(inner))
     pending: list[Node] = []
     for record in records:
         node = Node(record)
-        earliest = record.elapsed - record.ms / 1000.0 - ELAPSED_TOLERANCE_S
+        start = record.elapsed - record.ms / 1000.0
+        earliest = start - ELAPSED_TOLERANCE_S
+        # Only a function timer spans one interval for certain.
+        loose = rules != "source" and record.kind == "function"
+        sure = earliest if rules == "fit" else start + ELAPSED_TOLERANCE_S
         limit = record.ms * (1 + SUM_TOLERANCE) + SUM_TOLERANCE_MS
         claimed: list[int] = []
         total = 0.0
@@ -100,7 +138,11 @@ def build_tree(records: list[Record], db: TimerDB) -> list[Node]:
             candidate = pending[i].record
             if candidate.elapsed < earliest:
                 break
-            if not can_contain(record, candidate, db):
+            if not (
+                loose
+                and candidate.elapsed >= sure
+                and id(candidate) not in placed
+            ) and not can_contain(record, candidate, db):
                 continue
             if total + candidate.ms > limit:
                 break

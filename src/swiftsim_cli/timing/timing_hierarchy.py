@@ -31,7 +31,7 @@ from pathlib import Path as FilePath
 
 from swiftsim_cli.timing.log_scan import Record, Step
 from swiftsim_cli.timing.timer_db import TimerDB
-from swiftsim_cli.timing.timer_nesting import Node, build_tree
+from swiftsim_cli.timing.timer_nesting import RULES, Node, build_tree
 from swiftsim_cli.utilities.tables import create_ascii_table
 
 UNTIMED = "untimed in step"
@@ -75,6 +75,7 @@ class StepTree:
     rank: int
     roots: list[Node]
     between: list[Record] = field(default_factory=list)
+    rules: str = "source"
 
     @property
     def timed(self) -> float:
@@ -88,6 +89,11 @@ class StepTree:
         return 100.0 * self.timed / wall if wall else None
 
 
+def _off(tree: StepTree) -> float:
+    """How far a step's coverage is from 100% (percent)."""
+    return abs((tree.coverage or 100.0) - 100.0)
+
+
 def build_step_trees(
     steps: list[Step], rank: int, db: TimerDB
 ) -> list[StepTree]:
@@ -97,27 +103,61 @@ def build_step_trees(
     step, and top-level records ``main`` must have printed after the step
     (see :meth:`TimerDB.outside_step_root`), go to
     :attr:`StepTree.between` instead of the tree.
+
+    A step whose top-level timers add up to more than
+    :data:`COVERAGE_HIGH` percent of its wall-clock time has timers counted
+    twice (the source is not the revision that wrote the log), so it is
+    nested again with the looser rules of :func:`build_tree`, keeping the
+    first set that brings it back under, else the one closest to 100%
+    (:attr:`StepTree.rules`).
     """
     trees = []
     for step in steps:
         records = step.records.get(rank, [])
-        between: list[Record] = []
-        if step.kind != "init":
-            inside: list[Record] = []
-            for record in records:
-                (inside if db.in_step(record.function) else between).append(
-                    record
-                )
-            records = inside
-        roots = build_tree(records, db)
-        if step.kind != "init":
-            outside = [
-                n for n in roots if db.outside_step_root(n.record.function)
+        in_step = step.kind != "init"
+        best: StepTree | None = None
+        for rules in RULES:
+            # The looser rules also nest what the source puts outside a
+            # step, when its timing puts it inside a timer of the step.
+            strict = in_step and rules == "source"
+            between = [
+                r for r in records if strict and not db.in_step(r.function)
             ]
-            if outside:
-                roots = [n for n in roots if n not in outside]
-                between.extend(n.record for n in outside)
-        trees.append(StepTree(step, rank, roots, between))
+            roots = build_tree(
+                [r for r in records if r not in between]
+                if between
+                else records,
+                db,
+                rules,
+            )
+            extra: list[Record] = []
+            if in_step:
+                kept: list[Node] = []
+                for node in roots:
+                    function = node.record.function
+                    if db.outside_step_root(function) or not db.in_step(
+                        function
+                    ):
+                        extra.append(node.record)
+                        if not strict:
+                            # It keeps none of the step's timers that
+                            # the looser rules let it claim.
+                            kept.extend(
+                                c
+                                for c in node.children
+                                if db.in_step(c.record.function)
+                            )
+                    else:
+                        kept.append(node)
+                roots = kept
+            tree = StepTree(step, rank, roots, between + extra, rules)
+            if best is None or _off(tree) < _off(best):
+                best = tree
+            # Initialisation has no wall-clock time of its own to exceed.
+            if not in_step or (best.coverage or 0.0) <= COVERAGE_HIGH:
+                break
+        assert best is not None
+        trees.append(best)
     return trees
 
 

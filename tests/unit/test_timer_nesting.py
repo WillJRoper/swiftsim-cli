@@ -4,9 +4,10 @@ from collections import defaultdict
 
 import pytest
 
-from swiftsim_cli.timing.log_scan import Record, scan_log
+from swiftsim_cli.timing.log_scan import Record, Step, scan_log
 from swiftsim_cli.timing.timer_db import TimerDB
 from swiftsim_cli.timing.timer_nesting import build_tree, can_contain
+from swiftsim_cli.timing.timing_hierarchy import build_step_trees
 
 
 def _parents(scan, db, rank=0):
@@ -248,3 +249,60 @@ class TestClaimingRules:
         )
         late_f = _rec(db, "f", "function", 10, 5.0, line=2)
         assert len(build_tree([early, late_f], db)) == 2
+
+
+class TestWrongSource:
+    """Looser rules for steps whose timers exceed the step's time.
+
+    The source used lacks the call f -> h (it is another revision than
+    the one that wrote the log), so h's timer stays next to f's.
+    """
+
+    def test_timing_rule_claims_what_ended_inside(self):
+        """A timer that ended clearly after f started ran inside f."""
+        db = _db()
+        h = _rec(db, "h", "function", 500, 10.6, line=1)
+        f = _rec(db, "f", "function", 1000, 11.0, line=2)
+        assert len(build_tree([h, f], db)) == 2
+        (root,) = build_tree([h, f], db, "timing")
+        assert [c.record.line for c in root.children] == [1]
+        # Too short to tell from a timer that ended before f started.
+        h = _rec(db, "h", "function", 5, 10.0, line=1)
+        f = _rec(db, "f", "function", 20, 10.0, line=2)
+        assert len(build_tree([h, f], db, "timing")) == 2
+        (root,) = build_tree([h, f], db, "fit")
+        assert [c.record.line for c in root.children] == [1]
+
+    def test_fit_rule_leaves_what_the_source_places(self):
+        """Only timers the source places nowhere are claimed by fit."""
+        db = _db()
+        g = _rec(db, "g", "function", 1, 10.0, line=1)
+        h = _rec(db, "h", "function", 5, 10.0, line=2)
+        f = _rec(db, "f", "function", 20, 10.0, line=3)
+        (root,) = build_tree([g, h, f], db, "fit")
+        # h does not take g (f's, by the source); f takes both.
+        assert [c.record.line for c in root.children] == [1, 2]
+        assert not root.children[1].children
+
+    def test_operations_never_claim_loosely(self):
+        """An operation's time may not be one interval."""
+        db = _db()
+        h = _rec(db, "h", "function", 500, 10.6, line=1)
+        op = _rec(db, "f", "operation", 1000, 11.0, line=2)
+        assert len(build_tree([h, op], db, "fit")) == 2
+
+    def test_step_is_nested_again_only_when_over_its_time(self):
+        """build_step_trees falls back per step, by coverage."""
+        db = _db()
+        records = [
+            _rec(db, "h", "function", 500, 10.6, line=1),
+            _rec(db, "f", "function", 1000, 11.0, line=2),
+        ]
+        over = Step(1, "step", 1000.0, records={0: records})
+        fine = Step(2, "step", 1500.0, records={0: records})
+        init = Step(0, "init", 1000.0, records={0: records})
+        t_over, t_fine, t_init = build_step_trees([over, fine, init], 0, db)
+        assert t_over.rules == "timing"
+        assert t_over.coverage == pytest.approx(100.0)
+        assert t_fine.rules == "source" and len(t_fine.roots) == 2
+        assert t_init.rules == "source" and len(t_init.roots) == 2

@@ -400,8 +400,18 @@ class TimerDB:
         a step such a timer would be nested under one of those, so if it
         is top level, ``main`` called it after the step.
         """
-        if not self.knows(STEP_FUNCTION):
-            return False
+        return (
+            self.knows(STEP_FUNCTION)
+            and function in self.calls.get("main", ())
+            and not self.step_root(function)
+        )
+
+    def step_root(self, function: str) -> bool:
+        """Whether a timer of this function can be top level in a step.
+
+        True for ``engine_step`` and what it reaches without passing
+        through a function with its own function timer.
+        """
         if self._untimed_reach is None:
             seen = {STEP_FUNCTION}
             stack = [STEP_FUNCTION]
@@ -415,10 +425,7 @@ class TimerDB:
                         ):
                             stack.append(callee)
             self._untimed_reach = frozenset(seen)
-        return (
-            function in self.calls.get("main", ())
-            and function not in self._untimed_reach
-        )
+        return function in self._untimed_reach
 
     def reach(self, function: str) -> frozenset[str]:
         """Every function reachable from ``function`` through calls."""
